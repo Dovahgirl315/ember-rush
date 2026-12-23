@@ -1,0 +1,685 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>EMBER RUSH</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #08080e;
+  color: white;
+  font-family: Arial, sans-serif;
+  overflow: hidden;
+  touch-action: none;
+}
+#game {
+  position: relative;
+  width: 100%;
+  max-width: 500px;
+  height: 100dvh;
+  margin: auto;
+  overflow: hidden;
+}
+canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+#hud {
+  position: absolute;
+  top: 0;
+  width: 100%;
+  padding: 18px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+  text-shadow: 0 2px 8px black;
+}
+.label {
+  color: #ff8050;
+  font-size: 11px;
+  letter-spacing: 2px;
+}
+.value {
+  font-size: 23px;
+  font-weight: bold;
+}
+#power {
+  position: absolute;
+  top: 90px;
+  width: 100%;
+  text-align: center;
+  color: #ffbc66;
+  font-weight: bold;
+  pointer-events: none;
+}
+#pause {
+  position: absolute;
+  top: 65px;
+  right: 15px;
+  padding: 8px 13px;
+  font-size: 18px;
+}
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 5, 12, .87);
+  text-align: center;
+  padding: 25px;
+}
+h1 {
+  font-size: clamp(44px, 12vw, 68px);
+  font-style: italic;
+  margin: 0;
+  line-height: .95;
+  color: #ff542d;
+  text-shadow: 0 0 25px #b72b13;
+}
+.subtitle {
+  letter-spacing: 5px;
+  color: #ffab76;
+  font-size: 12px;
+  margin: 20px 0;
+}
+button {
+  border: 1px solid #ff8050;
+  border-radius: 8px;
+  background: #b52c16;
+  color: white;
+  padding: 16px 35px;
+  font-weight: bold;
+  font-size: 17px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:active { background: #ff542d; }
+.instructions {
+  color: #bbb0bd;
+  font-size: 13px;
+  line-height: 1.9;
+  margin: 22px 0;
+}
+#result {
+  margin: 20px 0;
+  line-height: 1.8;
+}
+#controls {
+  position: absolute;
+  bottom: 18px;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+#controls button {
+  background: #201520aa;
+  padding: 12px 18px;
+  font-size: 20px;
+  border-color: #ff805066;
+}
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="game">
+  <canvas id="canvas"></canvas>
+
+  <div id="hud">
+    <div>
+      <div class="label">SCORE</div>
+      <div class="value" id="score">0</div>
+      <div class="label">DISTANCE</div>
+      <div id="distance">0 m</div>
+    </div>
+    <div style="text-align:right">
+      <div class="label">ARCADE EDDIES</div>
+      <div class="value" id="coins">0</div>
+      <div class="label">PERSONAL BEST</div>
+      <div id="best">0</div>
+    </div>
+  </div>
+
+  <div id="power"></div>
+  <button id="pause" class="hidden">Ⅱ</button>
+
+  <div id="controls" class="hidden">
+    <button data-move="left">←</button>
+    <button data-move="jump">↑</button>
+    <button data-move="slide">↓</button>
+    <button data-move="right">→</button>
+  </div>
+
+  <div class="overlay" id="menu">
+    <div class="subtitle">ARCADIA // DISTRICT 02</div>
+    <h1>EMBER<br>RUSH</h1>
+    <p>Run fast. Burn bright. Don't get caught.</p>
+    <div class="instructions">
+      VIVIENNE RAVENSCROFT<br>
+      KINDLEWOOD SECURITY PURSUIT<br><br>
+      Swipe left or right to dodge<br>
+      Swipe up to jump · Down to slide<br>
+      Keyboard and touch buttons supported
+    </div>
+    <button id="start">START RUN</button>
+  </div>
+
+  <div class="overlay hidden" id="end">
+    <div class="subtitle">SECURITY PURSUIT ENDED</div>
+    <h1>CAUGHT</h1>
+    <div id="result"></div>
+    <button id="retry">RUN AGAIN</button>
+  </div>
+
+  <div class="overlay hidden" id="paused">
+    <h1>PAUSED</h1>
+    <br>
+    <button id="resume">RESUME RUN</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const $ = id => document.getElementById(id);
+
+let W = 400, H = 800;
+let mode = "menu";
+let lane = 0, visualLane = 0;
+let jump = 0, slide = 0;
+let distance = 0, score = 0, coins = 0;
+let speed = 25, spawnTimer = 0;
+let objects = [], particles = [];
+let shield = false, boost = 0, magnet = 0, multiplier = 0;
+let lastTime = performance.now();
+let best = 0;
+
+try {
+  best = Number(localStorage.getItem("emberRushBest")) || 0;
+} catch(e) {}
+
+$("best").textContent = best;
+
+function resize() {
+  const r = canvas.getBoundingClientRect();
+  W = r.width;
+  H = r.height;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+function rect(x,y,w,h,color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x,y,w,h);
+}
+function poly(points,color) {
+  ctx.beginPath();
+  points.forEach(([x,y],i) =>
+    i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+function text(t,x,y,size,color) {
+  ctx.font = `bold ${size}px Arial`;
+  ctx.textAlign = "center";
+  ctx.fillStyle = color;
+  ctx.fillText(t,x,y);
+}
+
+function project(l,z) {
+  const p = Math.max(0, 1-z/100);
+  const s = .08 + p*p*.92;
+  return {
+    x: W/2 + l*W*.29*s,
+    y: H*.29 + H*.49*p*p,
+    s
+  };
+}
+
+function start() {
+  lane = visualLane = 0;
+  jump = slide = 0;
+  distance = score = coins = 0;
+  speed = 25;
+  spawnTimer = .2;
+  objects = [];
+  particles = [];
+  shield = false;
+  boost = magnet = multiplier = 0;
+  mode = "running";
+  ["menu","end","paused"].forEach(id =>
+    $(id).classList.add("hidden"));
+  ["pause","controls"].forEach(id =>
+    $(id).classList.remove("hidden"));
+  updateHUD();
+}
+
+function move(action) {
+  if(mode !== "running") return;
+  if(action === "left") lane = Math.max(-1,lane-1);
+  if(action === "right") lane = Math.min(1,lane+1);
+  if(action === "jump" && jump <= 0) {
+    jump = .85;
+    slide = 0;
+  }
+  if(action === "slide") {
+    slide = .85;
+    jump = 0;
+  }
+}
+
+function spawn() {
+  const blocked = Math.floor(Math.random()*3)-1;
+  const types = ["crate","vehicle","barrier","pipe"];
+  objects.push({
+    lane: blocked, z: 100,
+    type: types[Math.floor(Math.random()*types.length)]
+  });
+
+  const safe = [-1,0,1].filter(l => l !== blocked);
+  const coinLane = safe[Math.floor(Math.random()*safe.length)];
+
+  for(let i=0;i<5;i++) {
+    objects.push({lane:coinLane,z:100+i*5,type:"coin"});
+  }
+
+  if(Math.random() < .16) {
+    const powers = ["shield","boost","magnet","double"];
+    objects.push({
+      lane:coinLane,z:130,
+      type:powers[Math.floor(Math.random()*4)]
+    });
+  }
+}
+
+function collect(type) {
+  if(type === "coin") {
+    coins++;
+    score += multiplier > 0 ? 20 : 10;
+  }
+  if(type === "shield") shield = true;
+  if(type === "boost") boost = 6;
+  if(type === "magnet") magnet = 10;
+  if(type === "double") multiplier = 10;
+}
+
+function crash() {
+  mode = "ended";
+  const newBest = Math.floor(score) > best;
+  if(newBest) {
+    best = Math.floor(score);
+    try {
+      localStorage.setItem("emberRushBest",best);
+    } catch(e) {}
+  }
+  $("best").textContent = best;
+  $("result").innerHTML =
+    (newBest ? "<strong>NEW PERSONAL BEST!</strong><br>" : "") +
+    `Score: ${Math.floor(score)}<br>` +
+    `Distance: ${Math.floor(distance)} m<br>` +
+    `Arcade eddies: ${coins}<br>` +
+    `Personal best: ${best}`;
+
+  $("end").classList.remove("hidden");
+  $("controls").classList.add("hidden");
+  $("pause").classList.add("hidden");
+}
+
+function updateHUD() {
+  $("score").textContent = Math.floor(score);
+  $("distance").textContent = Math.floor(distance)+" m";
+  $("coins").textContent = coins;
+
+  const active = [];
+  if(shield) active.push("FLAME SHIELD");
+  if(boost>0) active.push("AFTERBURN "+Math.ceil(boost)+"s");
+  if(magnet>0) active.push("MAGNET "+Math.ceil(magnet)+"s");
+  if(multiplier>0) active.push("OVERHEAT "+Math.ceil(multiplier)+"s");
+  $("power").textContent = active.join(" · ");
+}
+
+function update(dt) {
+  visualLane += (lane-visualLane)*Math.min(1,dt*15);
+  jump = Math.max(0,jump-dt);
+  slide = Math.max(0,slide-dt);
+  boost = Math.max(0,boost-dt);
+  magnet = Math.max(0,magnet-dt);
+  multiplier = Math.max(0,multiplier-dt);
+
+  speed = Math.min(60,25+distance/180);
+  const velocity = speed*(boost>0?1.65:1);
+  distance += velocity*dt;
+  score += velocity*dt*(multiplier>0?2:1);
+
+  spawnTimer -= dt;
+  if(spawnTimer <= 0) {
+    spawn();
+    spawnTimer = 31/speed;
+  }
+
+  for(const o of objects) {
+    const previousZ = o.z;
+    o.z -= velocity*dt;
+    if(previousZ > 3 && o.z <= 3) {
+      const sameLane = o.lane === lane;
+      if(o.type === "coin") {
+        if(sameLane || magnet>0) collect("coin");
+      } else if(["shield","boost","magnet","double"].includes(o.type)) {
+        if(sameLane) collect(o.type);
+      } else if(sameLane) {
+        const jumping = jump>.12 && jump<.78;
+        const safe =
+          boost>0 ||
+          (o.type==="pipe" && slide>0) ||
+          (["crate","barrier"].includes(o.type) && jumping);
+
+        if(!safe) {
+          if(shield) shield=false;
+          else {
+            crash();
+            return;
+          }
+        }
+      }
+      o.passed=true;
+    }
+  }
+
+  objects = objects.filter(o => !o.passed && o.z>-10);
+  updateHUD();
+}
+
+function drawCity() {
+  const sky = ctx.createLinearGradient(0,0,0,H*.55);
+  sky.addColorStop(0,"#0b0818");
+  sky.addColorStop(1,"#65252a");
+  rect(0,0,W,H,sky);
+
+  for(let i=0;i<22;i++) {
+    const bw = W/15;
+    const x = i*bw-W*.15;
+    const height = H*(.08+((i*37)%19)/100);
+    const y = H*.32-height;
+    rect(x,y,bw-3,height+H*.1,"#17121f");
+
+    for(let j=0;j<4;j++) {
+      for(let k=0;k<3;k++) {
+        rect(x+5+k*bw*.24,y+10+j*18,
+          bw*.10,7,
+          (i+j+k)%3===0?"#f14b35":"#71343b");
+      }
+    }
+  }
+
+  const horizon = H*.29;
+  poly([
+    [W*.46,horizon],[W*.54,horizon],
+    [W*1.2,H],[-W*.2,H]
+  ],"#26232d");
+
+  for(const side of [-1,1]) {
+    poly([
+      [W/2+side*W*.04,horizon],
+      [W/2+side*W*.06,horizon],
+      [W/2+side*W*.85,H],
+      [W/2+side*W*.70,H]
+    ],"#f04c31");
+  }
+
+  for(let i=0;i<15;i++) {
+    const z = (i*8-distance%8)%120;
+    if(z<0 || z>100) continue;
+    for(const l of [-.5,.5]) {
+      const a=project(l,z);
+      const b=project(l,Math.max(0,z-3));
+      poly([
+        [a.x-1*a.s,a.y],[a.x+1*a.s,a.y],
+        [b.x+3*b.s,b.y],[b.x-3*b.s,b.y]
+      ],"#b4a0a2");
+    }
+  }
+
+  for(const side of [-1,1]) {
+    for(let i=0;i<7;i++) {
+      const z = 100-((i*17+distance)%100);
+      const p = project(side*1.85,z);
+      const w = W*.32*p.s;
+      const h = H*.65*p.s;
+      const x = side<0?p.x-w:p.x;
+      rect(x,p.y-h,w,h,"#17151e");
+      rect(x,p.y-h,w,3*p.s,"#ff4b31");
+      for(let j=1;j<5;j++) {
+        rect(x+w*.12,p.y-h+j*h*.15,w*.76,3*p.s,
+          j%2?"#ac362b":"#e67d36");
+      }
+    }
+  }
+  text("KINDLEWOOD",W/2,H*.265,10,"#ff9872");
+}
+
+function drawObject(o) {
+  if(o.z>100) return;
+  const p=project(o.lane,o.z);
+  const w=W*.19*p.s;
+  const x=p.x, y=p.y;
+
+  if(o.type==="coin") {
+    ctx.beginPath();
+    ctx.ellipse(x,y-20*p.s,9*p.s,12*p.s,0,0,Math.PI*2);
+    ctx.fillStyle="#ffcb50";
+    ctx.fill();
+    ctx.strokeStyle="#fff1a3";
+    ctx.lineWidth=2*p.s;
+    ctx.stroke();
+    return;
+  }
+
+  const icons={
+    shield:"S",boost:"B",magnet:"M",double:"2×"
+  };
+  if(icons[o.type]) {
+    ctx.beginPath();
+    ctx.arc(x,y-30*p.s,17*p.s,0,Math.PI*2);
+    ctx.fillStyle="#ff5a28";
+    ctx.fill();
+    text(icons[o.type],x,y-24*p.s,17*p.s,"white");
+    return;
+  }
+
+  if(o.type==="pipe") {
+    rect(x-w*.6,y-100*p.s,5*p.s,100*p.s,"#5c5260");
+    rect(x+w*.6,y-100*p.s,5*p.s,100*p.s,"#5c5260");
+    rect(x-w*.65,y-100*p.s,w*1.3,38*p.s,"#d55432");
+    text("SLIDE",x,y-77*p.s,11*p.s,"white");
+    return;
+  }
+
+  const h=(o.type==="vehicle"?110:42)*p.s;
+  rect(x-w/2,y-h,w,h,
+    o.type==="vehicle"?"#454252":"#784331");
+
+  poly([
+    [x-w/2,y-h],[x-w/2+12*p.s,y-h-12*p.s],
+    [x+w/2+12*p.s,y-h-12*p.s],[x+w/2,y-h]
+  ],"#a47b6e");
+
+  if(o.type==="vehicle") {
+    rect(x-w*.35,y-h*.8,w*.7,h*.3,"#181923");
+    rect(x-w*.4,y-h*.2,w*.2,6*p.s,"#ff342e");
+    rect(x+w*.2,y-h*.2,w*.2,6*p.s,"#ff342e");
+  } else {
+    for(let i=0;i<3;i++) {
+      poly([
+        [x-w/2+i*w/3,y-h],
+        [x-w/2+i*w/3+w*.15,y-h],
+        [x-w/2+i*w/3+w*.3,y],
+        [x-w/2+i*w/3+w*.15,y]
+      ],"#ffa33c");
+    }
+  }
+}
+
+function drawVivienne() {
+  const p=project(visualLane,0);
+  const scale=Math.min(W/400,H/650);
+  const lift=jump>0?Math.sin(jump/.85*Math.PI)*100*scale:0;
+  const crouch=slide>0?.55:1;
+  const run=Math.sin(distance*.24)*13;
+
+  ctx.save();
+  ctx.translate(p.x,p.y-lift);
+  ctx.scale(scale,scale);
+
+  ctx.fillStyle="#0008";
+  ctx.beginPath();
+  ctx.ellipse(0,lift/scale+5,22,7,0,0,Math.PI*2);
+  ctx.fill();
+
+  if(shield || boost>0) {
+    ctx.strokeStyle=shield?"#ffb94d":"#ff5722";
+    ctx.lineWidth=3;
+    ctx.beginPath();
+    ctx.ellipse(0,-50,34,64,0,0,Math.PI*2);
+    ctx.stroke();
+  }
+
+  ctx.scale(1,crouch);
+  ctx.lineCap="round";
+
+  function limb(x1,y1,x2,y2,width,color) {
+    ctx.beginPath();
+    ctx.moveTo(x1,y1);
+    ctx.lineTo(x2,y2);
+    ctx.lineWidth=width;
+    ctx.strokeStyle=color;
+    ctx.stroke();
+  }
+
+  limb(-9,-37,-12+run,-3,12,"#24212b");
+  limb(9,-37,12-run,-3,12,"#24212b");
+  limb(-12+run,-3,-15+run,2,13,"#100f17");
+  limb(12-run,-3,15-run,2,13,"#100f17");
+
+  poly([[-18,-83],[18,-83],[15,-40],[-15,-40]],"#211d29");
+  rect(-15,-77,30,5,"#b62c35");
+  rect(-13,-45,26,5,"#d54432");
+
+  limb(-18,-77,-24,-53+run,10,"#30242d");
+  limb(18,-77,24,-53-run,10,"#30242d");
+
+  ctx.beginPath();
+  ctx.arc(0,-94,13,0,Math.PI*2);
+  ctx.fillStyle="#bd675e";
+  ctx.fill();
+
+  poly([
+    [-13,-102],[8,-108],[15,-97],
+    [19,-58],[4,-67],[-15,-59],[-17,-91]
+  ],"#160f1b");
+
+  limb(-8,-101,-12,-65,4,"#c32d38");
+  limb(6,-104,13,-70,3,"#e34a36");
+
+  ctx.restore();
+
+  if(boost>0) {
+    for(let i=0;i<12;i++) {
+      const x=p.x+Math.sin(i*7+distance)*24;
+      const y=p.y+((i*13+distance*5)%100);
+      rect(x,y,3,9,i%2?"#ff9b36":"#f54124");
+    }
+  }
+}
+
+function draw() {
+  drawCity();
+  objects.slice().sort((a,b)=>b.z-a.z).forEach(drawObject);
+  drawVivienne();
+
+  // Pulsing security lights behind the runner.
+  const pulse=Math.sin(performance.now()/180);
+  const glow=ctx.createLinearGradient(0,H,0,H*.83);
+  glow.addColorStop(0,pulse>0?"#e62a3938":"#347aff38");
+  glow.addColorStop(1,"#00000000");
+  rect(0,H*.83,W,H*.17,glow);
+}
+
+function frame(now) {
+  const dt=Math.min(.04,(now-lastTime)/1000);
+  lastTime=now;
+  if(mode==="running") update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+function pauseGame() {
+  if(mode!=="running") return;
+  mode="paused";
+  $("paused").classList.remove("hidden");
+  $("controls").classList.add("hidden");
+}
+
+$("start").onclick=start;
+$("retry").onclick=start;
+$("pause").onclick=pauseGame;
+$("resume").onclick=()=>{
+  mode="running";
+  $("paused").classList.add("hidden");
+  $("controls").classList.remove("hidden");
+};
+
+document.querySelectorAll("[data-move]").forEach(b=>{
+  b.addEventListener("pointerdown",e=>{
+    e.preventDefault();
+    move(b.dataset.move);
+  });
+});
+
+window.addEventListener("keydown",e=>{
+  const keys={
+    ArrowLeft:"left",a:"left",
+    ArrowRight:"right",d:"right",
+    ArrowUp:"jump",w:"jump"," ":"jump",
+    ArrowDown:"slide",s:"slide"
+  };
+  if(keys[e.key]) {
+    e.preventDefault();
+    if(!e.repeat) move(keys[e.key]);
+  }
+  if(e.key==="Escape") pauseGame();
+});
+
+let touchStart=null;
+canvas.addEventListener("pointerdown",e=>{
+  touchStart={x:e.clientX,y:e.clientY};
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener("pointerup",e=>{
+  if(!touchStart) return;
+  const dx=e.clientX-touchStart.x;
+  const dy=e.clientY-touchStart.y;
+  touchStart=null;
+  if(Math.max(Math.abs(dx),Math.abs(dy))<20) return;
+  if(Math.abs(dx)>Math.abs(dy)) move(dx>0?"right":"left");
+  else move(dy<0?"jump":"slide");
+});
+canvas.addEventListener("pointercancel",()=>touchStart=null);
+
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden) pauseGame();
+});
+</script>
+</body>
+</html>
